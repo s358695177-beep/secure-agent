@@ -21,13 +21,14 @@ def health():
         "service": "secure-agent",
     }
 
-
+#no_soluton之后前端页面汇总用户描述，追加问题和prompt后自动发送给模型，模型返回工单草稿
 @router.post("/chat", response_model=ChatResponse)
 def chat(
     payload: ChatRequest,
     authorization: str | None = Header(default=None),
     service: ChatService = Depends(get_chat_service),
 ) -> ChatResponse:
+#提取Authorization头中的Access Token，必须登录的合法用户才能使用业务工具
     access_token = extract_access_token(authorization)
 
     try:

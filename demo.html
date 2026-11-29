@@ -118,11 +118,11 @@
     }
     #sign-out:hover:not(:disabled) { background: transparent; color: #850e25; }
     .hero > .brand + div { margin-block: auto; }
-      #account-result {
+    #account-result, #tickets-result {
       margin-top: 18px; overflow: hidden;
       border: 1px solid #ecdce0; border-radius: 12px;
     }
-    #account-result h2 {
+    #account-result h2, #tickets-result h2 {
       margin: 0; padding: 14px 16px;
       background: #f8f3f4; color: #302026; font-size: 17px;
     }
@@ -133,6 +133,27 @@
     }
     .profile-table th { width: 40%; color: #6c535a; font-weight: 600; }
     .profile-table td { color: #302026; font-weight: 500; }
+    #tickets-status { margin: 0; padding: 12px 16px; color: #65414b; }
+    #tickets-status:empty { display: none; }
+    #tickets-table { width: 100%; border-collapse: collapse; table-layout: fixed; font-size: 13px; }
+    #tickets-table th, #tickets-table td {
+      padding: 8px; border-top: 1px solid #ecdce0;
+      text-align: left; vertical-align: top; overflow-wrap: anywhere;
+    }
+    #tickets-table th { color: #6c535a; }
+    #tickets-table th:first-child { width: 14%; }
+    #tickets-table th:nth-child(2) { width: 23%; }
+    #tickets-table th:last-child { width: 24%; }
+    #tickets-pagination:not([hidden]) {
+      display: flex; flex-wrap: wrap; justify-content: space-between;
+      align-items: center; gap: 8px; padding: 10px 12px;
+      border-top: 1px solid #ecdce0; font-size: 13px;
+    }
+    #tickets-pagination button {
+      width: auto; min-height: 36px; margin: 0;
+      padding: 6px 10px; background: white; color: #ad001a; border: 1px solid #ecdce0;
+    }
+    #tickets-pagination button:hover:not(:disabled) { background: #fff0f2; }
   </style>
 </head>
 <body>
@@ -186,6 +207,7 @@
       <nav id="workspace-nav" aria-label="Workspace" hidden>
         <button id="account-query" type="button" aria-pressed="true" disabled>My Profile</button>
         <button id="ticket-nav" type="button" aria-pressed="false">Question report</button>
+        <button id="my-tickets" type="button" aria-pressed="false">My Tickets</button>
       </nav>
       <section id="account-result" aria-live="polite" hidden></section>
       <template id="profile-template">
@@ -198,6 +220,27 @@
           </tbody>
         </table>
       </template>
+
+      <section id="tickets-result" aria-labelledby="tickets-title" hidden>
+        <h2 id="tickets-title">My Support Tickets</h2>
+        <p id="tickets-status" role="status"></p>
+        <table id="tickets-table" aria-labelledby="tickets-title" hidden>
+          <thead>
+            <tr>
+              <th scope="col">ID</th>
+              <th scope="col">Status</th>
+              <th scope="col">Summary</th>
+              <th scope="col">Created (UTC)</th>
+            </tr>
+          </thead>
+          <tbody></tbody>
+        </table>
+        <nav id="tickets-pagination" aria-label="Ticket pages" hidden>
+          <button id="tickets-prev" type="button">Previous</button>
+          <span id="tickets-page" aria-live="polite"></span>
+          <button id="tickets-next" type="button">Next</button>
+        </nav>
+      </section>
 
       <section id="draft-panel" hidden aria-label="Question report">
         <div id="question-report-view">
@@ -284,6 +327,7 @@
     workspaceNav.hidden = true;
     accountResult.hidden = true;
     accountResult.textContent = "";
+    closeTickets();
     draftPanel.hidden = true;
     solutionQuestion.value = "";
     resetSolutionLookup();
@@ -309,6 +353,7 @@
       if (accessToken !== previousToken) return accessToken;
 
       const token = await requestRefreshedToken();
+      if (accessToken !== previousToken) return accessToken;
       if (!token) {
         closeWorkspace("Your session has expired. Sign in again.");
         return null;
@@ -319,10 +364,12 @@
     });
   }
 
-  function requestProfile(token) {
-    return fetch(javaBase + "/users/profile", {
+  function authenticatedGet(path, token, signal) {
+    return fetch(javaBase + path, {
       credentials: "omit",
-      headers: { "Authorization": `Bearer ${token}` }
+      cache: "no-store",
+      headers: { "Authorization": `Bearer ${token}` },
+      signal
     });
   }
 
@@ -398,11 +445,149 @@
 
   const workspaceNav = document.querySelector("#workspace-nav");
   const ticketNav = document.querySelector("#ticket-nav");
+  const myTickets = document.querySelector("#my-tickets");
+  const ticketsResult = document.querySelector("#tickets-result");
+  const ticketsStatus = document.querySelector("#tickets-status");
+  const ticketsTable = document.querySelector("#tickets-table");
+  const ticketRows = ticketsTable.tBodies[0];
+  const ticketsPagination = document.querySelector("#tickets-pagination");
+  const previousTickets = document.querySelector("#tickets-prev");
+  const nextTickets = document.querySelector("#tickets-next");
+  const ticketsPageLabel = document.querySelector("#tickets-page");
+  const ticketDateFormat = new Intl.DateTimeFormat("en-GB", {
+    dateStyle: "medium",
+    timeStyle: "short",
+    timeZone: "UTC",
+    hourCycle: "h23"
+  });
+  let activeTicketsRequest = null;
+  let ticketsPage = 1;
+  let hasNextTicketsPage = false;
+
+  function updateTicketPagination() {
+    const loading = activeTicketsRequest !== null;
+    ticketsPagination.hidden = ticketsPage === 1 && !hasNextTicketsPage;
+    ticketsPageLabel.textContent = `Page ${ticketsPage}`;
+    previousTickets.disabled = loading || ticketsPage === 1;
+    nextTickets.disabled = loading || !hasNextTicketsPage;
+  }
+
+  function closeTickets() {
+    activeTicketsRequest?.abort();
+    activeTicketsRequest = null;
+    myTickets.setAttribute("aria-pressed", "false");
+    ticketsResult.hidden = true;
+    ticketsStatus.textContent = "";
+    ticketsTable.hidden = true;
+    ticketRows.replaceChildren();
+    ticketsPage = 1;
+    hasNextTicketsPage = false;
+    updateTicketPagination();
+  }
+
+  function renderTickets(tickets, page) {
+    if (tickets.length === 0) {
+      ticketRows.replaceChildren();
+      ticketsTable.hidden = true;
+      ticketsStatus.textContent = page === 1
+        ? "You have no support tickets yet." : "There are no tickets on this page.";
+      return;
+    }
+
+    const rows = document.createDocumentFragment();
+    for (const ticket of tickets) {
+      const row = document.createElement("tr");
+      row.insertCell().textContent = `#${ticket.ticketId}`;
+      row.insertCell().textContent = ticket.status;
+      row.insertCell().textContent = ticket.summary ?? "";
+
+      const time = document.createElement("time");
+      const date = new Date(ticket.createdAt);
+      if (Number.isNaN(date.getTime())) {
+        time.textContent = ticket.createdAt;
+      } else {
+        time.dateTime = ticket.createdAt;
+        time.textContent = ticketDateFormat.format(date);
+      }
+      row.insertCell().append(time);
+      rows.append(row);
+    }
+    ticketRows.replaceChildren(rows);
+    ticketsStatus.textContent = "";
+    ticketsTable.hidden = false;
+  }
+
+  myTickets.addEventListener("click", () => {
+    if (!accessToken || activeTicketsRequest) return;
+
+    accountQuery.setAttribute("aria-pressed", "false");
+    ticketNav.setAttribute("aria-pressed", "false");
+    myTickets.setAttribute("aria-pressed", "true");
+    accountResult.hidden = true;
+    draftPanel.hidden = true;
+    if (activeSolutionRequest) resetSolutionLookup();
+
+    ticketsResult.hidden = false;
+    loadTicketPage(1);
+  });
+
+  previousTickets.addEventListener("click", () => {
+    if (ticketsPage > 1) loadTicketPage(ticketsPage - 1);
+  });
+  nextTickets.addEventListener("click", () => {
+    if (hasNextTicketsPage) loadTicketPage(ticketsPage + 1);
+  });
+
+  async function loadTicketPage(page) {
+    let token = accessToken;
+    if (!token || activeTicketsRequest) return;
+    ticketsStatus.textContent = "Loading your tickets...";
+
+    const request = new AbortController();
+    activeTicketsRequest = request;
+    updateTicketPagination();
+    const loadTickets = () => authenticatedGet(`/tickets/me?page=${page}`, token, request.signal);
+
+    try {
+      let response = await loadTickets();
+      if (activeTicketsRequest !== request) return;
+      if (response.status === 401) {
+        token = await renewToken(token);
+        if (!token || activeTicketsRequest !== request) return;
+        response = await loadTickets();
+      }
+
+      const body = await response.json().catch(() => null);
+      if (activeTicketsRequest !== request) return;
+      if (!response.ok || body?.code !== 0) {
+        ticketsStatus.textContent = `Could not load your tickets (HTTP ${response.status}). Try again.`;
+        return;
+      }
+      const data = body.data;
+      if (!Array.isArray(data?.items) || typeof data.hasNext !== "boolean") {
+        ticketsStatus.textContent = "Ticket paging is unavailable. Check your SecureService version.";
+        return;
+      }
+      renderTickets(data.items, page);
+      ticketsPage = page;
+      hasNextTicketsPage = data.hasNext;
+    } catch {
+      if (activeTicketsRequest === request) {
+        ticketsStatus.textContent = "Could not load your tickets. Try again.";
+      }
+    } finally {
+      if (activeTicketsRequest === request) {
+        activeTicketsRequest = null;
+        updateTicketPagination();
+      }
+    }
+  }
 
   accountQuery.addEventListener("click", async () => {
     let token = accessToken;
     if (!token) return;
 
+    closeTickets();
     accountQuery.setAttribute("aria-pressed", "true");
     ticketNav.setAttribute("aria-pressed", "false");
     draftPanel.hidden = true;
@@ -411,11 +596,11 @@
     accountResult.textContent = "Loading your profile...";
 
     try {
-      let response = await requestProfile(token);
+      let response = await authenticatedGet("/users/profile", token);
       if (response.status === 401 && accessToken === token) {
         token = await renewToken(token);
         if (!token) return;
-        response = await requestProfile(token);
+        response = await authenticatedGet("/users/profile", token);
       }
       const body = await response.json().catch(() => null);
 
@@ -458,6 +643,7 @@
 
   ticketNav.addEventListener("click", () => {
     if (!accessToken) return;
+    closeTickets();
     accountQuery.setAttribute("aria-pressed", "false");
     ticketNav.setAttribute("aria-pressed", "true");
     accountResult.hidden = true;

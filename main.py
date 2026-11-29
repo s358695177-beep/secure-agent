@@ -123,3 +123,4 @@ app.include_router(diagnostic_router)
 
 
 ## startup command: python -m uvicorn main:app --host 127.0.0.1 --port 8000 --reload
+## docker update:cd D:\Helltravel docker compose -f compose.local-demo.yaml up -d --build --no-deps --wait --wait-timeout 120 secure-service secure-agent

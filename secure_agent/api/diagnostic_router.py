@@ -40,7 +40,7 @@ class DiagnosticTurnResponse(BaseModel):
 def get_diagnostic_service(request: Request) -> DiagnosticService:
     return request.app.state.diagnostic_service
 
-
+#诊断服务
 @router.post("/diagnostics/turn", response_model=DiagnosticTurnResponse)
 def diagnose(
     payload: DiagnosticTurnRequest,

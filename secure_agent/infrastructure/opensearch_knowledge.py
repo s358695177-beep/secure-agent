@@ -27,7 +27,7 @@ class OpenSearchKnowledgeSearch:
             vector = next(self._get_encoder().query_embed(question)).tolist()
         except Exception as error:
             raise KnowledgeSearchError("Could not embed the question.") from error
-
+#混合搜索：先使用多字段匹配搜索，再使用向量搜索，返回的结果按相关性排序
         body = {
             "size": 4,
             "_source": ["symptom", "appliesWhen", "steps", "source"],
@@ -44,6 +44,7 @@ class OpenSearchKnowledgeSearch:
             },
         }
         try:
+#混合搜索执行
             request = Request(
                 self._search_url,
                 data=json.dumps(body, allow_nan=False).encode("utf-8"),

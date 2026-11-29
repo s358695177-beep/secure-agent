@@ -120,7 +120,7 @@ class DeepSeekModel:
             )
             for item in (choice.message.tool_calls or [])
         )
-
+#model服务调用结果：回答内容，结束原因，工具调用结果
         return ModelResult(
             answer=choice.message.content or "",
             finish_reason=choice.finish_reason,
